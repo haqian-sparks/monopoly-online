@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: monopoly-online
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: 20.11.0
+    healthCheckPath: /health
