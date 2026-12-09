@@ -2,6 +2,8 @@
 
 一个跑在浏览器里、支持最多 6 人实时联机的大富翁。服务端是权威裁判（防作弊），客户端纯 HTML/CSS/JS，无需构建。
 
+**永久在线地址：https://monopoly-online-7b4r.onrender.com**（部署在 Render 免费实例，电脑关机也能玩；闲置 15 分钟后首位访问者需等约 50 秒唤醒）
+
 ## 一、本机启动
 
 **不需要安装 Node.js。** 运行环境已经打包在 `runtime\node\` 里，双击 `start.bat` 就行：
