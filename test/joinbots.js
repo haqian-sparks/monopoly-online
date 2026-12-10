@@ -8,6 +8,12 @@ const CREATE = RAW === 'NEW';
 let CODE = CREATE ? '' : RAW;
 const N = Number(process.argv[3] || 3);
 const PORT = process.env.PORT || 3000;
+const WS_URL = process.env.WS_URL || `ws://127.0.0.1:${PORT}/ws`;
+const openWs = ws => new Promise((res, rej) => {
+  if (ws.readyState === 1) return res();
+  ws.once('open', res);
+  ws.once('error', rej);
+});
 
 if (!CODE && !CREATE) { console.log('用法: node test/joinbots.js 房间号 数量   或   node test/joinbots.js new 数量'); process.exit(1); }
 
@@ -18,7 +24,7 @@ let lastActionAt = 0;
 
 function boardReady() {
   return new Promise(resolve => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    const ws = new WebSocket(WS_URL);
     ws.on('message', raw => {
       const m = JSON.parse(raw.toString());
       if (m.t === 'board') { resolve(m.board); ws.close(); }
@@ -78,7 +84,7 @@ setInterval(() => {
 (async () => {
   BOARD = await boardReady();
   for (let i = 0; i < N; i++) {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    const ws = new WebSocket(WS_URL);
     const c = { ws, id: null, game: null };
     clients.push(c);
     ws.on('message', raw => {
@@ -88,9 +94,10 @@ setInterval(() => {
       if (m.t === 'err' && /内部/.test(m.msg)) console.log('服务器错误:', m.msg);
     });
     await new Promise(r => setTimeout(r, 150));
+    await openWs(ws);
     if (i === 0 && CREATE) {
       ws.send(JSON.stringify({ t: 'create', name: '机器人1' }));
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 600));
     } else {
       ws.send(JSON.stringify({ t: 'join', code: CODE, name: '机器人' + (i + 1) }));
     }
