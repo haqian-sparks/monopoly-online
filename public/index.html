@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0d3b2e">
 <title>大富翁 · 多人联机</title>
 <link rel="stylesheet" href="style.css">
@@ -67,8 +67,6 @@
       <span>房间 <b id="roomCode">----</b></span>
       <button id="logBtn" class="mini-btn">记录</button>
     </div>
-    <div id="players" class="players"></div>
-    <div id="lastLog" class="last-log"></div>
     <div class="log-title">对局记录</div>
     <div id="log" class="log"></div>
     <div class="chat-row">
@@ -76,6 +74,12 @@
       <button id="chatSend" class="mini-btn">发送</button>
     </div>
   </aside>
+
+  <div class="dock">
+    <div id="lastLog" class="last-log"></div>
+    <div id="actions" class="actions"></div>
+    <div id="players" class="players"></div>
+  </div>
 </section>
 
 <div id="toast" class="toast"></div>

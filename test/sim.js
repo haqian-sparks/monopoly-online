@@ -12,6 +12,7 @@ let steps = 0;
 let finished = false;
 let lastSig = '';
 let sameSig = 0;
+let housePeak = 0;
 
 function mkClient(index, isHost) {
   return new Promise(resolve => {
@@ -81,8 +82,11 @@ function tick() {
   }
   if (g.stage === 'ended') return endGame(g);
 
+  const hnow = Object.values(g.houses || {}).reduce((a, b) => a + b, 0);
+  if (hnow > housePeak) housePeak = hnow;
+
   const sig = [g.stage, g.turnId, g.pendingTile, g.debt && g.debt.playerId,
-    g.auction && (g.auction.turn + ':' + g.auction.bid), (g.logs[g.logs.length - 1] || {}).i].join('|');
+    (g.logs[g.logs.length - 1] || {}).i].join('|');
   if (sig === lastSig) sameSig++; else { sameSig = 0; lastSig = sig; }
   if (sameSig > 40) return endGame(g, `卡在状态 ${g.stage}（连续 ${sameSig} 次无变化）`);
 
@@ -120,18 +124,7 @@ function tick() {
     }
   }
 
-  // ② 拍卖
-  if (g.stage === 'awaitAuction' && g.auction) {
-    const a = g.auction;
-    const pid = a.active[a.turn];
-    const cc = clients.find(x => x.id === pid);
-    if (!cc) return endGame(g, '拍卖玩家无连接');
-    const p = g.players.find(x => x.id === pid);
-    if (p.money > a.bid + 40 && Math.random() < 0.55) {
-      return act(cc, { type: 'bid', amount: Math.min(p.money, a.bid + 10 + Math.floor(Math.random() * 60)) });
-    }
-    return act(cc, { type: 'passBid' });
-  }
+  // ② 已取消拍卖
 
   const cur = clients.find(x => x.id === g.turnId);
   if (!cur) return endGame(g, '当前玩家无连接（可能已破产）');
@@ -143,7 +136,7 @@ function tick() {
   if (g.stage === 'awaitBuy' && g.pendingTile != null) {
     const t = BOARD[g.pendingTile];
     if (me.money >= t.price && (me.money > 500 || Math.random() < 0.7)) return act(cur, { type: 'buy' });
-    return act(cur, { type: 'auction' });
+    return act(cur, { type: 'skipBuy' });
   }
 
   if (g.stage === 'awaitEnd') {
@@ -175,25 +168,15 @@ let BOARD = [];
 function boardOf() { return BOARD; }
 
 function findBuildable(g, me) {
-  const props = myProps(g, me.id);
-  const groups = {};
-  props.forEach(i => {
-    const t = BOARD[i];
-    if (!t || t.type !== 'prop') return;
-    (groups[t.group] = groups[t.group] || []).push(i);
-  });
-  for (const grp of Object.keys(groups)) {
-    const list = groups[grp];
-    const all = BOARD.filter(x => x.type === 'prop' && x.group === grp).map(x => x.i);
-    if (list.length !== all.length) continue;
-    const hs = all.map(i => g.houses[i] || 0);
-    const min = Math.min(...hs);
-    if (min >= 5) continue;
-    if (all.some(i => g.mortgaged[i])) continue;
-    const idx = all[hs.indexOf(min)];
-    if (me.money >= BOARD[idx].houseCost) return idx;
-  }
-  return undefined;
+  // 新规则：只有站在自己的地块上（且是空地/未满）才能建造
+  const i = me.pos;
+  const t = BOARD[i];
+  if (!t || t.type !== 'prop') return undefined;
+  if (g.owner[i] !== me.id) return undefined;
+  if (g.mortgaged[i]) return undefined;
+  if ((g.houses[i] || 0) >= 5) return undefined;
+  if (me.money < t.houseCost) return undefined;
+  return i;
 }
 
 function endGame(g, reason) {
@@ -204,7 +187,6 @@ function endGame(g, reason) {
     if (g) {
       console.log('   stage=' + g.stage + ' turn=' + (g.players.find(p => p.id === g.turnId) || {}).name);
       console.log('   debt=' + JSON.stringify(g.debt));
-      console.log('   auction=' + JSON.stringify(g.auction));
       console.log('   最近日志：');
       g.logs.slice(-8).forEach(l => console.log('     · ' + l.text));
     }
@@ -212,7 +194,7 @@ function endGame(g, reason) {
   }
   const w = g.players.find(p => p.id === g.winner);
   console.log('✅ 对局正常结束');
-  console.log('   操作步数：' + steps + '  回合数：' + g.turnCount);
+  console.log('   操作步数：' + steps + '  回合数：' + g.turnCount + '  房屋峰值：' + housePeak);
   console.log('   胜者：' + (w ? w.name : '无') + '  存活：' + g.players.filter(p => p.alive).length);
   console.log('   最近日志：');
   g.logs.slice(-6).forEach(l => console.log('     · ' + l.text));

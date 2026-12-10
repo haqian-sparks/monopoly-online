@@ -18,7 +18,15 @@ const MAX_PLAYERS = 6;
 
 /* ============================ 棋盘数据 ============================ */
 
-const P = (i, name, group, price, houseCost, rent) => ({ i, name, type: 'prop', group, price, houseCost, rent });
+/* 租金整体上调：基础租金 ×2.6（最低 $8），房屋/旅馆 ×1.8，取整到整齐数字 */
+const RENT_BASE_MUL = Number(process.env.RENT_BASE_MUL || 2.6);
+const RENT_HOUSE_MUL = Number(process.env.RENT_HOUSE_MUL || 1.8);
+const scaleRent = arr => arr.map((r, k) => {
+  let v = r * (k === 0 ? RENT_BASE_MUL : RENT_HOUSE_MUL);
+  if (k === 0) v = Math.max(8, v);
+  return v < 40 ? Math.round(v) : Math.round(v / 5) * 5;
+});
+const P = (i, name, group, price, houseCost, rent) => ({ i, name, type: 'prop', group, price, houseCost, rent: scaleRent(rent) });
 const R = (i, name) => ({ i, name, type: 'rail', price: 200 });
 const U = (i, name) => ({ i, name, type: 'util', price: 150 });
 
@@ -131,7 +139,7 @@ class Game {
     this.debt = null;
     this.debtThen = null;
     this.pendingTile = null;
-    this.auction = null;
+    this.cardSeq = 0;
     this.trade = null;
     this.lastCard = null;
     this.winner = null;
@@ -191,7 +199,6 @@ class Game {
       dice: this.dice,
       debt: this.debt,
       pendingTile: this.pendingTile,
-      auction: this.auction,
       trade: this.trade,
       lastCard: this.lastCard,
       winner: this.winner,
@@ -260,12 +267,12 @@ class Game {
     }
     if (t.type === 'rail') {
       const cnt = BOARD.filter(x => x.type === 'rail' && this.owner[x.i] === owner.id).length || 1;
-      const r = 25 * Math.pow(2, cnt - 1);
+      const r = 50 * Math.pow(2, cnt - 1);
       return opts && opts.rentMul ? r * opts.rentMul : r;
     }
     if (t.type === 'util') {
       const cnt = BOARD.filter(x => x.type === 'util' && this.owner[x.i] === owner.id).length;
-      const mult = (opts && opts.utilMult) || (cnt >= 2 ? 10 : 4);
+      const mult = (opts && opts.utilMult) || (cnt >= 2 ? 12 : 5);
       const dice = this.dice[0] + this.dice[1];
       return dice * mult;
     }
@@ -332,7 +339,7 @@ class Game {
   drawCard(p, deck) {
     const pool = CARDS[deck];
     const card = pool[Math.floor(Math.random() * pool.length)];
-    this.lastCard = { deck: deck === 'chance' ? '机会' : '命运', text: card.text };
+    this.lastCard = { seq: ++this.cardSeq, deck: deck === 'chance' ? '机会' : '命运', text: card.text };
     this.log(`${deck === 'chance' ? '机会' : '命运'}：${card.text}`, deck);
     this.applyCard(p, card);
   }
@@ -538,7 +545,7 @@ class Game {
     this.log(`轮到 ${p.name}`, 'turn');
   }
 
-  /* ---------- 买地与拍卖 ---------- */
+  /* ---------- 买地 ---------- */
   buy() {
     const p = this.cur();
     if (this.stage !== 'awaitBuy' || this.pendingTile === null) return { err: '现在没有可购买的地产' };
@@ -553,80 +560,13 @@ class Game {
     return null;
   }
 
-  startAuction() {
-    const p = this.cur();
-    if (this.stage !== 'awaitBuy' || this.pendingTile === null) return { err: '现在没有可拍卖的地产' };
-    const tile = this.pendingTile;
-    const order = [];
-    const n = this.players.length;
-    for (let k = 1; k <= n; k++) {
-      const pl = this.players[(this.turnIdx + k) % n];
-      if (pl.alive) order.push(pl.id);
-    }
-    if (order.length === 0) { this.pendingTile = null; this.stage = 'awaitEnd'; return null; }
-    this.auction = { tile, bid: 0, leader: null, active: order, turn: 0 };
+  /* 不买地：直接结束选择（不再拍卖） */
+  skipBuy() {
+    if (this.stage !== 'awaitBuy' || this.pendingTile === null) return { err: '现在没有待处理的地产' };
+    const t = BOARD[this.pendingTile];
+    this.log(`${this.cur().name} 放弃购买「${t.name}」`, 'info');
     this.pendingTile = null;
-    this.stage = 'awaitAuction';
-    this.log(`「${BOARD[tile].name}」进入拍卖，起拍价 $10`, 'turn');
-    return null;
-  }
-
-  nextBidder(a, fromIdx) {
-    const n = a.active.length;
-    if (n === 0) { this.settleAuction(a.leader); return; }
-    for (let k = 1; k <= n; k++) {
-      const j = (fromIdx + k) % n;
-      if (a.active[j] !== a.leader) { a.turn = j; return; }
-    }
-    this.settleAuction(a.leader);
-  }
-
-  settleAuction(winnerId) {
-    const a = this.auction;
-    if (!a) return;
-    const t = BOARD[a.tile];
-    if (winnerId && a.bid > 0) {
-      const w = this.byId(winnerId);
-      if (w && w.money >= a.bid) {
-        w.money -= a.bid;
-        this.owner[a.tile] = w.id;
-        this.houses[a.tile] = 0;
-        this.log(`${w.name} 以 $${a.bid} 拍得「${t.name}」`, 'good');
-      } else {
-        this.log(`拍卖作废，「${t.name}」流拍`, 'bad');
-      }
-    } else {
-      this.log(`无人出价，「${t.name}」流拍`, 'info');
-    }
-    this.auction = null;
     this.stage = 'awaitEnd';
-  }
-
-  bid(pid, amount) {
-    const a = this.auction;
-    if (!a) return { err: '当前没有拍卖' };
-    if (a.active[a.turn] !== pid) return { err: '还没轮到你出价' };
-    const p = this.byId(pid);
-    const min = a.bid + 10;
-    if (!Number.isFinite(amount) || amount < min) return { err: `出价至少 $${min}` };
-    if (amount > p.money) return { err: '出价不能超过你的现金' };
-    a.bid = Math.round(amount);
-    a.leader = pid;
-    this.log(`${p.name} 出价 $${a.bid}`, 'turn');
-    this.nextBidder(a, a.turn);
-    return null;
-  }
-
-  passBid(pid) {
-    const a = this.auction;
-    if (!a) return { err: '当前没有拍卖' };
-    if (a.active[a.turn] !== pid) return { err: '还没轮到你' };
-    const p = this.byId(pid);
-    this.log(`${p.name} 放弃出价`, 'info');
-    const idx = a.active.indexOf(pid);
-    a.active.splice(idx, 1);
-    if (a.active.length === 0) { this.settleAuction(a.leader); return null; }
-    this.nextBidder(a, (idx - 1 + a.active.length) % a.active.length);
     return null;
   }
 
@@ -637,17 +577,15 @@ class Game {
 
   build(tileIdx) {
     const p = this.cur();
-    if (!this.canActOnProperty(p)) return { err: '现在不能建造' };
+    // 只能在本回合踩到自己的地块时建造（不再要求同色系齐全）
+    if (this.stage !== 'awaitEnd') return { err: '现在不能建造' };
     const t = BOARD[tileIdx];
     if (!t || t.type !== 'prop') return { err: '该地块不能建造' };
     if (this.owner[tileIdx] !== p.id) return { err: '这不是你的地产' };
+    if (p.pos !== tileIdx) return { err: '要在自己回合踩到这块地才能建造' };
     if (this.mortgaged[tileIdx]) return { err: '抵押中的地产不能建造' };
-    if (!this.ownsGroup(p, t.group)) return { err: '需要拥有同色系全部地产' };
-    if (GROUP_TILES[t.group].some(i => this.mortgaged[i])) return { err: '同色系有地产处于抵押状态' };
     const curHouse = this.houses[tileIdx] || 0;
     if (curHouse >= 5) return { err: '已建成旅馆' };
-    const minH = Math.min(...GROUP_TILES[t.group].map(i => this.houses[i] || 0));
-    if (curHouse > minH) return { err: '需要先在同色系其他地产上建造' };
     if (p.money < t.houseCost) return { err: '现金不足' };
     p.money -= t.houseCost;
     this.houses[tileIdx] = curHouse + 1;
@@ -791,7 +729,6 @@ class Game {
     this.log(`${p.name} 宣告破产${creditor ? `，资产归 ${creditor.name}` : '，资产收归银行'}`, 'bad');
 
     if (this.trade && (this.trade.from === p.id || this.trade.to === p.id)) this.trade = null;
-    if (this.auction) { this.auction = null; }
     this.pendingTile = null;
 
     const survivors = this.alive();
@@ -819,20 +756,18 @@ class Game {
 
     if (a.type === 'acceptTrade') return this.tradeAccept(pid);
     if (a.type === 'declineTrade') return this.tradeDecline(pid);
-    if (a.type === 'bid') return this.bid(pid, Number(a.amount));
-    if (a.type === 'passBid') return this.passBid(pid);
 
     if (!me.alive) return { err: '你已出局，可以观战' };
     const cur = this.cur();
     if (cur.id !== pid) return { err: '还没轮到你' };
-    if (this.stage === 'awaitAuction') return { err: '拍卖进行中' };
 
     const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
     switch (a.type) {
       case 'roll': return this.roll();
       case 'buy': return this.buy();
-      case 'auction': return this.startAuction();
+      case 'skipBuy': return this.skipBuy();
+      case 'auction': return this.skipBuy();
       case 'endTurn': return this.endTurn();
       case 'payJail': return this.payJail();
       case 'useJailCard': return this.useJailCard();

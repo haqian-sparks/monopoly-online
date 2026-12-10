@@ -54,16 +54,6 @@ function tick() {
     return act(cc, { type: 'bankrupt' });
   }
 
-  if (g.stage === 'awaitAuction' && g.auction) {
-    const a = g.auction;
-    const pid = a.active[a.turn];
-    const cc = clients.find(x => x.id === pid);
-    if (!cc) return;
-    const p = g.players.find(x => x.id === pid);
-    if (p.money > a.bid + 60 && a.bid < BOARD[a.tile].price) return act(cc, { type: 'bid', amount: a.bid + 10 });
-    return act(cc, { type: 'passBid' });
-  }
-
   const cur = clients.find(x => x.id === g.turnId);
   if (!cur) return;
   const me = g.players.find(x => x.id === g.turnId);
@@ -71,7 +61,7 @@ function tick() {
   if (g.stage === 'awaitBuy' && g.pendingTile != null) {
     const t = BOARD[g.pendingTile];
     if (me.money >= t.price) return act(cur, { type: 'buy' });
-    return act(cur, { type: 'auction' });
+    return act(cur, { type: 'skipBuy' });
   }
   if (g.stage === 'awaitEnd') return act(cur, { type: 'endTurn' });
 }

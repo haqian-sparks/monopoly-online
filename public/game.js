@@ -20,7 +20,7 @@
   let ws = null, MYID = null, ROOM = null, GAME = null;
   let session = null;
   let built = false;
-  let tileEls = [], tokenEls = {};
+  let tileEls = [], tokenEls = {}, tokenState = {};
   let lastDice = '', lastCardKey = '', cardTimer = null;
   let tradeShownId = '';
   let pendingName = '';
@@ -133,7 +133,7 @@
       `<div class="tile-name">${name}</div>` +
       (price ? `<div class="tile-price">${price}</div>` : '') +
       `<div class="tile-houses"></div>` +
-      (corner ? '' : '');
+      `<div class="tile-own"></div>`;
   }
 
   function buildBoard() {
@@ -161,11 +161,9 @@
     const center = el('div', 'center');
     center.id = 'center';
     center.innerHTML = `
-      <h2>大富翁</h2>
       <div class="center-sub">MONOPOLY · 联机版</div>
       <div class="dice-row"><div class="die" id="die1">?</div><div class="die" id="die2">?</div></div>
       <div id="turnLine" class="turn-line">准备中…</div>
-      <div id="actions" class="actions"></div>
       <div id="cardPop" class="card-pop hidden"></div>`;
     board.appendChild(center);
 
@@ -174,17 +172,55 @@
     board.appendChild(tokens);
 
     tokenEls = {};
+    tokenState = {};
     built = true;
-    measure();
+    fitBoard();
   }
 
-  function measure() {
+  /* 棋盘按可用空间放大：取宽高中较小的一边，手机上也尽量铺满 */
+  function fitBoard() {
+    const game = document.getElementById('game');
     const b = $('#board');
-    if (!b) return;
-    document.documentElement.style.setProperty('--bs', b.clientWidth + 'px');
+    if (!game || !b || game.classList.contains('hidden')) {
+      const wrap = document.querySelector('.board-wrap');
+      if (!wrap || !b) return;
+      const s0 = Math.max(220, Math.floor(Math.min(wrap.clientWidth - 8, wrap.clientHeight - 8)));
+      b.style.width = s0 + 'px';
+      b.style.height = s0 + 'px';
+      document.documentElement.style.setProperty('--bs', s0 + 'px');
+      return;
+    }
+    const dock = document.querySelector('.dock');
+    const portrait = window.innerWidth <= 900 && window.innerHeight > window.innerWidth;
+    let s;
+    if (portrait) {
+      const dockH = dock ? dock.getBoundingClientRect().height : 0;
+      const availH = game.clientHeight - dockH - 168; // 168：留给「对局记录」的面板
+      s = Math.min(game.clientWidth - 4, Math.max(240, availH));
+    } else {
+      const wrap = document.querySelector('.board-wrap');
+      s = Math.min(wrap.clientWidth - 8, wrap.clientHeight - 8);
+    }
+    s = Math.max(220, Math.floor(s));
+    b.style.width = s + 'px';
+    b.style.height = s + 'px';
+    document.documentElement.style.setProperty('--bs', s + 'px');
   }
-  window.addEventListener('resize', measure);
-  if (window.ResizeObserver) new ResizeObserver(measure).observe(document.documentElement);
+
+  const measure = fitBoard;
+  let fitRaf = 0;
+  const scheduleFit = () => {
+    cancelAnimationFrame(fitRaf);
+    fitRaf = requestAnimationFrame(fitBoard);
+  };
+  window.addEventListener('resize', scheduleFit);
+  window.addEventListener('orientationchange', () => setTimeout(fitBoard, 200));
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(scheduleFit);
+    ro.observe(document.documentElement);
+    const wrap = document.querySelector('.board-wrap');
+    if (wrap) ro.observe(wrap);
+  }
 
   /* ------------------------------------------------ 渲染 */
   function render() {
@@ -258,17 +294,29 @@
       const ownerId = GAME.owner[t.i];
       const owner = ownerId ? GAME.players.find(p => p.id === ownerId) : null;
       d.classList.toggle('owned', !!owner);
-      if (owner) d.style.setProperty('--oc', owner.color);
+      const own = d.querySelector('.tile-own');
+      if (owner) {
+        d.style.setProperty('--oc', owner.color);
+        d.style.setProperty('--ocT', hexA(owner.color, .22));
+        if (own) own.style.borderTopColor = owner.color;
+      } else if (own) { own.style.borderTopColor = 'transparent'; }
       d.classList.toggle('mortgaged', !!GAME.mortgaged[t.i]);
       d.classList.toggle('active-tile', ownerId === GAME.turnId);
 
       const h = GAME.houses[t.i] || 0;
       const hbox = d.querySelector('.tile-houses');
       if (hbox) {
-        if (h >= 5) hbox.innerHTML = '<div class="hotel"></div>';
+        if (h >= 5) hbox.innerHTML = '<div class="hotel">🏨</div>';
         else hbox.innerHTML = new Array(h).fill('<div class="house"></div>').join('');
       }
     });
+  }
+
+  function hexA(hex, a) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
 
   function renderTokens() {
@@ -278,24 +326,72 @@
       let tok = tokenEls[p.id];
       if (!tok) {
         tok = el('div', 'token');
+        tok.innerHTML = '<span class="tk-name"></span>';
         layer.appendChild(tok);
         tokenEls[p.id] = tok;
       }
-      tok.textContent = p.name.slice(0, 1);
+      const nameEl = tok.querySelector('.tk-name');
+      if (nameEl) nameEl.textContent = p.name.slice(0, 1);
       tok.style.background = p.color;
       tok.classList.toggle('me', p.id === MYID);
+      tok.classList.toggle('current', p.id === GAME.turnId && p.alive);
       tok.style.display = p.alive ? 'flex' : 'none';
       if (!p.alive) return;
+      tok.title = p.name;
 
-      const [c, r] = cellOf(p.pos);
-      const same = GAME.players.filter(x => x.alive && x.pos === p.pos);
+      let st = tokenState[p.id];
+      if (!st) st = tokenState[p.id] = { pos: p.pos, moving: false };
+      if (p.pos !== st.pos && !st.moving) {
+        const fwd = (p.pos - st.pos + 40) % 40;
+        const back = (40 - fwd) % 40;
+        if (fwd > 0 && fwd <= back) walk(p.id, fwd, 1);
+        else if (back > 0) walk(p.id, back, -1);
+        else st.pos = p.pos;
+      }
+    });
+    placeAllTokens();
+  }
+
+  function walk(pid, steps, dir) {
+    const st = tokenState[pid];
+    if (!st) return;
+    st.moving = true;
+    const per = steps > 12 ? 60 : steps > 7 ? 125 : 170;
+    let left = steps;
+    const step = () => {
+      const g = GAME;
+      const p = g && g.players.find(x => x.id === pid);
+      if (!p || !g) { st.moving = false; return; }
+      st.pos = (st.pos + dir + 40) % 40;
+      left--;
+      placeAllTokens();
+      if (left > 0) {
+        st.timer = setTimeout(step, per);
+      } else {
+        st.moving = false;
+        st.pos = p.pos;
+        placeAllTokens();
+      }
+    };
+    clearTimeout(st.timer);
+    st.timer = setTimeout(step, 90);
+  }
+
+  function placeAllTokens() {
+    const alive = (GAME ? GAME.players : []).filter(p => p.alive);
+    alive.forEach(p => {
+      const tok = tokenEls[p.id];
+      if (!tok) return;
+      const st = tokenState[p.id] || { pos: p.pos };
+      const [c, r] = cellOf(st.pos);
+      const same = alive.filter(x => (tokenState[x.id] || { pos: x.pos }).pos === st.pos);
       const k = Math.max(0, same.findIndex(x => x.id === p.id));
       const n = same.length;
       let dx = 0, dy = 0;
       if (n > 1) {
         const cols = Math.min(3, n);
-        dx = ((k % cols) - (cols - 1) / 2) * 2.0;
-        dy = (Math.floor(k / cols) - 0.5) * 1.9;
+        dx = ((k % cols) - (cols - 1) / 2) * 3.1;
+        dy = (Math.floor(k / cols) - 0.5) * 2.6;
       }
       tok.style.left = ((((c - 1) + 0.5) / 11) * 100 + dx) + '%';
       tok.style.top = ((((r - 1) + 0.5) / 11) * 100 + dy) + '%';
@@ -306,18 +402,23 @@
     const box = $('#players');
     box.innerHTML = '';
     GAME.players.forEach(p => {
-      const d = el('div', 'pcard' + (p.id === GAME.turnId && p.alive ? ' turn' : '') + (p.alive ? '' : ' out'));
-      const meta = [];
-      if (!p.alive) meta.push('破产');
-      else if (p.jail) meta.push(`在监狱 ${p.jailTurns}/3`);
-      if (p.jailCards > 0) meta.push(`出狱卡×${p.jailCards}`);
-      const cnt = Object.keys(GAME.owner).filter(k => GAME.owner[k] === p.id).length;
-      meta.push(`${cnt} 处地产`);
-      meta.push(`净值 $${p.netWorth}`);
+      const d = el('div', 'pcard' + (p.id === GAME.turnId && p.alive ? ' turn' : '') + (p.alive ? '' : ' out') + (p.id === MYID ? ' mine' : ''));
+      d.dataset.pid = p.id;
+      const owner = GAME.owner || {};
+      const cnt = Object.keys(owner).filter(k => owner[k] === p.id).length;
+      const tags = [];
+      if (!p.alive) tags.push('破产');
+      else if (p.jail) tags.push('🔒' + p.jailTurns + '/3');
+      tags.push(cnt + '块地');
       d.innerHTML = `<div class="pavatar" style="background:${p.color}">${escapeHTML(p.name.slice(0, 1))}</div>
-        <div><div class="pname">${p.jail ? '🔒' : ''}${escapeHTML(p.name)}${p.id === MYID ? ' <span style="color:#8fa296;font-size:11px">(你)</span>' : ''}</div>
-        <div class="pmeta">${escapeHTML(meta.join(' · '))}</div></div>
-        <div class="pmoney">$${p.money}</div>`;
+        <div class="pbody">
+          <div class="pname">${escapeHTML(p.name)}${p.id === MYID ? '<span class="you">你</span>' : ''}</div>
+          <div class="pmeta">${tags.join(' · ')}</div>
+        </div>
+        <div class="pright">
+          <div class="pmoney">$${p.money}</div>
+          ${p.jailCards > 0 ? `<div class="jcard" title="持有出狱许可证">🎫×${p.jailCards}</div>` : ''}
+        </div>`;
       box.appendChild(d);
     });
   }
@@ -361,10 +462,6 @@
       } else if (GAME.stage === 'awaitBuy' && GAME.pendingTile != null) {
         const t = BOARD[GAME.pendingTile];
         tl.innerHTML = `<b>${escapeHTML(turnP.name)}</b> 是否购买「${t.name}」`;
-      } else if (GAME.stage === 'awaitAuction' && GAME.auction) {
-        const t = BOARD[GAME.auction.tile];
-        const lead = GAME.players.find(p => p.id === GAME.auction.leader);
-        tl.innerHTML = `拍卖「${t.name}」· 最高 <b>$${GAME.auction.bid}</b>${lead ? '（' + escapeHTML(lead.name) + '）' : ''}`;
       } else if (GAME.stage === 'awaitDebt' && GAME.debt) {
         const dp = GAME.players.find(p => p.id === GAME.debt.playerId);
         tl.innerHTML = `<b>${escapeHTML(dp ? dp.name : '')}</b> 需支付 <b>$${GAME.debt.amount}</b>`;
@@ -380,12 +477,12 @@
       box.innerHTML = actionsHTML(me);
     }
 
-    // 卡片
+    // 卡片：只在真正抽到新卡时弹出（按序号判断，不再随日志刷新重复弹）
     const cp = $('#cardPop');
     if (cp) {
-      const key = GAME.lastCard ? GAME.lastCard.deck + '|' + GAME.lastCard.text + '|' + GAME.logs.length : '';
-      if (key && key !== lastCardKey) {
-        lastCardKey = key;
+      const seq = GAME.lastCard ? GAME.lastCard.seq : null;
+      if (seq && seq !== lastCardKey) {
+        lastCardKey = seq;
         cp.classList.remove('hidden');
         cp.innerHTML = `<div class="card-kind">${GAME.lastCard.deck}</div><div class="card-text">${escapeHTML(GAME.lastCard.text)}</div>`;
         clearTimeout(cardTimer);
@@ -408,19 +505,7 @@
         <button class="btn" data-a="assets">变卖资产</button>
         <button class="btn danger" data-a="bankrupt">宣告破产</button>`;
     }
-    // 拍卖
-    if (GAME.stage === 'awaitAuction' && GAME.auction) {
-      const a = GAME.auction;
-      if (a.active[a.turn] !== MYID) {
-        const cur = GAME.players.find(p => p.id === a.active[a.turn]);
-        return `<span style="opacity:.6;font-size:calc(var(--bs)*.015)">等待 ${cur ? escapeHTML(cur.name) : ''} 出价…</span>`;
-      }
-      const min = a.bid + 10;
-      return `<input id="bidInput" type="number" min="${min}" value="${min}" style="width:92px;padding:8px 10px;font-size:15px;text-align:center">
-        <button class="btn primary" data-a="bid">出价</button>
-        <button class="btn" data-a="passBid">放弃</button>`;
-    }
-
+    // 拍卖已取消
     if (GAME.turnId !== MYID) {
       const cur = GAME.players.find(p => p.id === GAME.turnId);
       return `<span style="opacity:.6;font-size:calc(var(--bs)*.015)">等待 ${cur ? escapeHTML(cur.name) : ''} 行动…</span>`;
@@ -439,9 +524,15 @@
     } else if (GAME.stage === 'awaitBuy' && GAME.pendingTile != null) {
       const t = BOARD[GAME.pendingTile];
       parts.push(`<button class="btn primary" data-a="buy" ${me.money < t.price ? 'disabled' : ''}>买下 $${t.price}</button>`);
-      parts.push(`<button class="btn ${me.money < t.price ? 'primary' : ''}" data-a="auction">拍卖</button>`);
+      parts.push(`<button class="btn" data-a="skipBuy">不买</button>`);
     } else if (GAME.stage === 'awaitEnd') {
       parts.push(`<button class="btn primary" data-a="endTurn">结束回合</button>`);
+      const t = BOARD[me.pos];
+      const hs = GAME.houses[me.pos] || 0;
+      if (t && t.type === 'prop' && GAME.owner[me.pos] === MYID && !GAME.mortgaged[me.pos] &&
+        hs < 5 && me.money >= t.houseCost) {
+        parts.push(`<button class="btn" data-a="buildHere">${hs === 4 ? '建旅馆' : '建房'} $${t.houseCost}</button>`);
+      }
     }
 
     if (GAME.stage !== 'awaitBuy') {
@@ -457,14 +548,13 @@
     if (!btn) return;
     const a = btn.dataset.a;
     if (a === 'reload') { localStorage.removeItem('mp_sess'); location.href = '/'; return; }
-    if (a === 'assets') return showAssets();
+    if (a === 'assets') return showAssets(MYID);
     if (a === 'trade') return showTrade();
-    if (a === 'bid') {
-      const v = Number($('#bidInput') ? $('#bidInput').value : 0);
-      if (!v) return toast('请输入出价');
-      return send({ t: 'act', a: { type: 'bid', amount: v } });
+    if (a === 'buildHere') {
+      const me = GAME.players.find(p => p.id === MYID);
+      return send({ t: 'act', a: { type: 'build', tile: me.pos } });
     }
-    if (a === 'passBid') return send({ t: 'act', a: { type: 'passBid' } });
+    if (a === 'skipBuy') return send({ t: 'act', a: { type: 'skipBuy' } });
     send({ t: 'act', a: { type: a } });
   });
 
@@ -482,7 +572,11 @@
   });
   $('#modal').addEventListener('click', e => {
     const b = e.target.closest('[data-m]');
-    if (!b) return;
+    if (!b) {
+      const card = e.target.closest('.asset-card');
+      if (card) showTile(Number(card.dataset.tile));
+      return;
+    }
     const cmd = b.dataset.m;
     if (cmd === 'close') return closeModal();
     if (cmd === 'build') doAct({ type: 'build', tile: Number(b.dataset.i) });
@@ -505,7 +599,9 @@
     const ownerId = GAME.owner[i];
     const owner = ownerId ? GAME.players.find(p => p.id === ownerId) : null;
     const isMine = ownerId === MYID;
-    const myTurn = GAME.turnId === MYID && ['awaitRoll', 'awaitEnd', 'awaitDebt'].includes(GAME.stage);
+    const me = GAME.players.find(p => p.id === MYID);
+    const canManage = isMine && GAME.turnId === MYID && GAME.stage !== 'ended';
+    const canBuild = canManage && GAME.stage === 'awaitEnd' && me.pos === i;
 
     let html = `<h3>${escapeHTML(t.name)}</h3>`;
     let sub = [];
@@ -539,17 +635,12 @@
       });
       html += `</table>`;
       html += `<p class="m-sub">售价 $${t.price} · 每栋房屋造价 $${t.houseCost} · 抵押价 $${Math.floor(t.price / 2)}</p>`;
-      if (isMine && myTurn) {
-        const groupTiles = BOARD.filter(x => x.type === 'prop' && x.group === t.group).map(x => x.i);
-        const minH = Math.min(...groupTiles.map(x => GAME.houses[x] || 0));
-        const maxH = Math.max(...groupTiles.map(x => GAME.houses[x] || 0));
-        const ownAll = groupTiles.every(x => GAME.owner[x] === MYID);
-        const me = GAME.players.find(p => p.id === MYID);
+      if (canManage) {
         html += `<div class="modal-actions">`;
-        if (ownAll && hs < 5 && hs === minH && me.money >= t.houseCost && !GAME.mortgaged[i]) {
-          html += `<button class="btn primary" data-m="build" data-i="${i}">建造（$${t.houseCost}）</button>`;
+        if (canBuild && hs < 5 && me.money >= t.houseCost && !GAME.mortgaged[i]) {
+          html += `<button class="btn primary" data-m="build" data-i="${i}">${hs === 4 ? '建旅馆' : '建房'}（$${t.houseCost}）</button>`;
         }
-        if (hs > 0 && hs === maxH) {
+        if (hs > 0) {
           html += `<button class="btn" data-m="sellHouse" data-i="${i}">拆屋（+$${Math.floor(t.houseCost / 2)}）</button>`;
         }
         if (hs === 0) {
@@ -557,25 +648,26 @@
           else html += `<button class="btn" data-m="unmortgage" data-i="${i}">赎回（-$${Math.ceil(t.price * 0.55)}）</button>`;
         }
         html += `</div>`;
+        if (!canBuild && hs < 5) html += `<p class="m-sub" style="margin-top:8px">下次踩到这块地时才能建房</p>`;
       }
     } else if (t.type === 'rail') {
       html += `<table class="rent-table">
-        <tr><td>拥有 1 座</td><td>$25</td></tr>
-        <tr><td>拥有 2 座</td><td>$50</td></tr>
-        <tr><td>拥有 3 座</td><td>$100</td></tr>
-        <tr><td>拥有 4 座</td><td>$200</td></tr></table>
+        <tr><td>拥有 1 座</td><td>$50</td></tr>
+        <tr><td>拥有 2 座</td><td>$100</td></tr>
+        <tr><td>拥有 3 座</td><td>$200</td></tr>
+        <tr><td>拥有 4 座</td><td>$400</td></tr></table>
         <p class="m-sub">售价 $200 · 抵押价 $100</p>`;
-      if (isMine && myTurn && (GAME.houses[i] || 0) === 0) {
+      if (canManage) {
         html += `<div class="modal-actions">` + (GAME.mortgaged[i]
           ? `<button class="btn" data-m="unmortgage" data-i="${i}">赎回（-$${Math.ceil(200 * 0.55)}）</button>`
           : `<button class="btn" data-m="mortgage" data-i="${i}">抵押（+$100）</button>`) + `</div>`;
       }
     } else if (t.type === 'util') {
       html += `<table class="rent-table">
-        <tr><td>拥有 1 家（骰子点数 ×4）</td><td>$4–24</td></tr>
-        <tr><td>拥有 2 家（骰子点数 ×10）</td><td>$10–60</td></tr></table>
+        <tr><td>拥有 1 家（骰子点数 ×5）</td><td>$5–30</td></tr>
+        <tr><td>拥有 2 家（骰子点数 ×12）</td><td>$12–72</td></tr></table>
         <p class="m-sub">售价 $150 · 抵押价 $75</p>`;
-      if (isMine && myTurn) {
+      if (canManage) {
         html += `<div class="modal-actions">` + (GAME.mortgaged[i]
           ? `<button class="btn" data-m="unmortgage" data-i="${i}">赎回（-$${Math.ceil(150 * 0.55)}）</button>`
           : `<button class="btn" data-m="mortgage" data-i="${i}">抵押（+$75）</button>`) + `</div>`;
@@ -586,57 +678,61 @@
     openModal(html);
   }
 
-  /* ------------------------------------------------ 资产面板 */
-  function showAssets() {
-    const me = GAME.players.find(p => p.id === MYID);
-    const mine = Object.keys(GAME.owner).filter(k => GAME.owner[k] === MYID).map(Number);
-    const myTurn = GAME.turnId === MYID && ['awaitRoll', 'awaitEnd', 'awaitDebt'].includes(GAME.stage);
+  /* ------------------------------------------------ 资产面板（自己 / 别人） */
+  const GROUP_NAME = {
+    brown: '棕色系', lightblue: '浅蓝系', pink: '粉色系', orange: '橙色系',
+    red: '红色系', yellow: '黄色系', green: '绿色系', darkblue: '深蓝系'
+  };
 
-    let html = `<h3>我的资产</h3><p class="m-sub">现金 $${me.money} · 总净值 $${me.netWorth}</p>`;
-    if (!mine.length) html += `<p class="m-sub">你还没有任何地产</p>`;
+  function showAssets(pid) {
+    const who = GAME.players.find(p => p.id === (pid || MYID));
+    if (!who) return;
+    const isMe = who.id === MYID;
+    const props = Object.keys(GAME.owner).filter(k => GAME.owner[k] === who.id).map(Number);
+    const myTurn = GAME.turnId === MYID && GAME.stage !== 'ended';
+    const myPos = (GAME.players.find(p => p.id === MYID) || {}).pos;
+
+    let html = `<h3>${isMe ? '我的资产' : escapeHTML(who.name) + ' 的资产'}</h3>
+      <p class="m-sub">现金 $${who.money} · 净值 $${who.netWorth || 0} · ${props.length} 处地产${who.jailCards ? ' · 🎫 出狱许可证 ×' + who.jailCards : ''}</p>`;
+    if (!props.length) html += `<p class="m-sub">还没有任何地产</p>`;
 
     const groups = {};
-    mine.forEach(i => {
+    props.forEach(i => {
       const t = BOARD[i];
       const g = t.group || t.type;
       (groups[g] = groups[g] || []).push(i);
     });
 
     Object.keys(groups).forEach(g => {
-      const name = GROUPS[g] ? ({ brown: '棕色系', lightblue: '浅蓝系', pink: '粉色系', orange: '橙色系', red: '红色系', yellow: '黄色系', green: '绿色系', darkblue: '深蓝系' })[g] : (g === 'rail' ? '交通枢纽' : '公用事业');
-      html += `<div class="section-title">${name}</div>`;
+      const color = GROUPS[g] || '#6b7f75';
+      const title = GROUP_NAME[g] || (g === 'rail' ? '交通枢纽' : '公用事业');
+      html += `<div class="sec-title"><i style="background:${color}"></i>${title}<span>${groups[g].length}</span></div>`;
+      html += `<div class="asset-grid">`;
       groups[g].forEach(i => {
         const t = BOARD[i];
         const hs = GAME.houses[i] || 0;
         const mort = !!GAME.mortgaged[i];
-        const groupTiles = t.type === 'prop' ? BOARD.filter(x => x.type === 'prop' && x.group === t.group).map(x => x.i) : [];
-        const minH = groupTiles.length ? Math.min(...groupTiles.map(x => GAME.houses[x] || 0)) : 0;
-        const maxH = groupTiles.length ? Math.max(...groupTiles.map(x => GAME.houses[x] || 0)) : 0;
-        const ownAll = groupTiles.length ? groupTiles.every(x => GAME.owner[x] === MYID) : false;
-
         let ops = '';
-        if (myTurn) {
-          if (t.type === 'prop' && ownAll && !mort && hs < 5 && hs === minH && me.money >= t.houseCost) {
-            ops += `<button data-m="build" data-i="${i}">建造</button>`;
+        if (isMe && myTurn) {
+          if (t.type === 'prop' && myPos === i && GAME.stage === 'awaitEnd' && !mort && hs < 5 && who.money >= t.houseCost) {
+            ops += `<button data-m="build" data-i="${i}">建房</button>`;
           }
-          if (t.type === 'prop' && hs > 0 && hs === maxH) {
-            ops += `<button data-m="sellHouse" data-i="${i}">拆屋</button>`;
-          }
+          if (t.type === 'prop' && hs > 0) ops += `<button data-m="sellHouse" data-i="${i}">拆屋</button>`;
           if (hs === 0) {
-            if (!mort) ops += `<button data-m="mortgage" data-i="${i}">抵押</button>`;
-            else ops += `<button data-m="unmortgage" data-i="${i}">赎回</button>`;
+            ops += mort
+              ? `<button data-m="unmortgage" data-i="${i}">赎回</button>`
+              : `<button data-m="mortgage" data-i="${i}">抵押</button>`;
           }
         }
-
-        html += `<div class="prop-item">
-          <div class="prop-color" style="background:${GROUPS[t.group] || '#666'}"></div>
-          <div class="prop-info">
-            <div class="n">${escapeHTML(t.name)}${mort ? ' <span style="color:#f08b7c;font-size:11px">抵押中</span>' : ''}</div>
-            <div class="d">${hs >= 5 ? '旅馆' : hs > 0 ? hs + ' 栋房屋' : '空地'} · 售价 $${t.price}</div>
-          </div>
-          <div class="prop-ops">${ops}</div>
-        </div>`;
+        const ico = hs >= 5 ? '🏨' : hs > 0 ? '🏠'.repeat(hs) : '';
+        html += `<div class="asset-card${mort ? ' mort' : ''}" style="--gc:${color}" data-tile="${i}">
+            <div class="ac-name">${escapeHTML(t.name)}</div>
+            <div class="ac-sub">${mort ? '已抵押' : (hs >= 5 ? '旅馆' : hs > 0 ? hs + ' 栋房屋' : '空地')}</div>
+            <div class="ac-ico">${ico}</div>
+            ${ops ? `<div class="ac-ops">${ops}</div>` : ''}
+          </div>`;
       });
+      html += `</div>`;
     });
 
     html += `<div class="modal-actions"><button class="btn" data-m="close">关闭</button></div>`;
@@ -724,6 +820,12 @@
     openModal(html);
   }
 
+  $('#players').addEventListener('click', e => {
+    const card = e.target.closest('.pcard');
+    if (!card || !GAME) return;
+    showAssets(card.dataset.pid);
+  });
+
   /* ------------------------------------------------ 记录（移动端） */
   $('#logBtn').addEventListener('click', () => {
     const html = `<h3>对局记录</h3>` + (GAME ? GAME.logs.map(l => `<p class="${l.type}" style="margin:3px 0;font-size:13px">${escapeHTML(l.text)}</p>`).join('') : '') +
@@ -787,6 +889,14 @@
       pendingName = saved.name;
     }
   } catch { }
+
+  /* 调试/排查用的小接口（不影响玩法） */
+  window.__mp = {
+    get room() { return ROOM; },
+    get game() { return GAME; },
+    get me() { return MYID; },
+    showAssets, showTile
+  };
 
   connect();
 })();
