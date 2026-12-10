@@ -519,7 +519,26 @@ select {
     display: flex; flex-direction: column;
     height: 100dvh; padding: 0; gap: 0; overflow: hidden;
   }
-  .board-wrap { flex: 0 0 auto; height: auto; width: 100%; min-height: 0; padding: 2px; }
+  .board-wrap { flex: 0 0 auto; height: auto; width: 100%; min-height: 0; padding: 0; }
+
+  /* 手机：地格做成长方形（宽吃满、高更大），内容跟着放大 */
+  .board { border-radius: 12px; }
+  .tile {
+    font-size: calc(var(--bs) * 0.029);
+    line-height: 1.06; padding: 2px 0; border-radius: 2.5px;
+  }
+  .tile-name { line-height: 1.04; letter-spacing: 0; }
+  .tile[data-side="bottom"] { border-top-width: calc(var(--bs) * 0.011); }
+  .tile[data-side="left"]   { border-right-width: calc(var(--bs) * 0.011); }
+  .tile[data-side="top"]    { border-bottom-width: calc(var(--bs) * 0.011); }
+  .tile[data-side="right"]  { border-left-width: calc(var(--bs) * 0.011); }
+  .token {
+    width: calc(var(--bs) * 0.05); height: calc(var(--bs) * 0.05);
+    font-size: calc(var(--bs) * 0.027);
+  }
+  .house { width: calc(var(--bs) * 0.013); height: calc(var(--bs) * 0.013); }
+  .hotel { font-size: calc(var(--bs) * 0.023); }
+  .tile-corner .tile-ico { font-size: calc(var(--bs) * 0.034); }
 
   /* 手机上没有侧栏，只把「对局记录」留在棋盘下方 */
   .side {
@@ -571,31 +590,44 @@ select {
 
   .center h2 { font-size: 9vw; }
   .center-sub { display: none; }
-  .tile { font-size: calc(var(--bs) * 0.0235); }
-  .tile-ico { font-size: calc(var(--bs) * 0.021); }
-  .turn-line { font-size: calc(var(--bs) * 0.026); padding: 2px 8px; }
-  .dice-row .die { font-size: calc(var(--bs) * 0.042); }
+  .tile-ico { font-size: calc(var(--bs) * 0.024); }
+  .turn-line { font-size: calc(var(--bs) * 0.028); padding: 3px 9px; }
+  .dice-row .die { width: calc(var(--bs) * 0.07); height: calc(var(--bs) * 0.07); font-size: calc(var(--bs) * 0.046); }
+  /* 卡片靠棋盘上部，别压住骰子 */
+  .card-pop { top: 5%; width: 84%; max-width: 300px; padding: 10px 12px; }
 }
 
 @media (max-width: 480px) {
   .tile-price { display: none; }
-  .tile { font-size: calc(var(--bs) * 0.0245); padding: 1px 0; }
-  .tile-name { line-height: 1.02; }
   .tile-corner .tile-name { font-size: 1.05em; }
 
-  /* 玩家条压缩，5–6 人也能一屏排开 */
-  .players { overflow-x: auto; }
+  /* 玩家卡：一排放不下 5–6 人，改成 3 张一行换行排，昵称和金额都能完整显示 */
+  .players { flex-wrap: wrap; gap: 5px; overflow: visible; }
   .pcard {
-    flex: 1 1 0; min-width: 0;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 4px; padding: 4px 6px;
+    flex: 1 1 30%; min-width: 106px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "ava name" "money money";
+    column-gap: 5px; row-gap: 1px; padding: 4px 7px;
   }
-  .pcard .pname { font-size: 11px; }
-  .pcard .pmoney { font-size: 11.5px; }
+  .pavatar { grid-area: ava; align-self: center; width: 18px; height: 18px; font-size: 10px; }
+  .pbody { grid-area: name; }
+  .pright {
+    grid-area: money;
+    display: flex; flex-direction: row; align-items: center;
+    justify-content: space-between; gap: 4px; min-width: 0;
+  }
+  .pcard .pname { font-size: 11px; letter-spacing: 0; }
+  .pcard .pmoney { font-size: 11.5px; white-space: nowrap; }
   .pcard .pmeta { display: none; }
-  .pavatar { width: 18px; height: 18px; font-size: 10px; }
-  .jcard { font-size: 9px; padding: 0 2px; }
-  .card-pop { top: 22%; width: 74%; }
+  .jcard { flex: none; font-size: 9px; padding: 0 3px; border-radius: 5px; line-height: 1.45; }
+  .card-pop { width: 86%; }
+}
+
+/* 矮屏（如 667 高的手机）放弃对局记录面板，把高度让给棋盘；最新一条记录留在底部操作区 */
+@media (max-width: 900px) and (max-height: 700px) and (orientation: portrait) {
+  .side { display: none; }
+  .dock .last-log { display: block; }
 }
 
 @media (max-width: 900px) and (orientation: landscape) {

@@ -177,7 +177,8 @@
     fitBoard();
   }
 
-  /* 棋盘按可用空间放大：取宽高中较小的一边，手机上也尽量铺满 */
+  /* 棋盘按可用空间放大。手机竖屏时做成长方形：宽度吃满屏宽，
+     多出来的竖直空间全给地格高度，地格从「小方块」变成「竖长方形」，字号能放大一大截 */
   function fitBoard() {
     const game = document.getElementById('game');
     const b = $('#board');
@@ -192,19 +193,25 @@
     }
     const dock = document.querySelector('.dock');
     const portrait = window.innerWidth <= 900 && window.innerHeight > window.innerWidth;
-    let s;
+    let w, h;
     if (portrait) {
       const dockH = dock ? dock.getBoundingClientRect().height : 0;
-      const availH = game.clientHeight - dockH - 168; // 168：留给「对局记录」的面板
-      s = Math.min(game.clientWidth - 4, Math.max(240, availH));
+      const sideEl = document.querySelector('.side');
+      const logShown = !sideEl || getComputedStyle(sideEl).display !== 'none';
+      const logMin = !logShown ? 0 : (window.innerHeight < 720 ? 62 : 88);  // 给「对局记录」留的高度
+      w = game.clientWidth;                                // 屏宽吃满
+      const availH = game.clientHeight - dockH - logMin;
+      h = Math.min(w * 1.45, Math.max(w, availH));         // 长方形：高最多是宽的 1.45 倍
     } else {
       const wrap = document.querySelector('.board-wrap');
-      s = Math.min(wrap.clientWidth - 8, wrap.clientHeight - 8);
+      w = h = Math.min(wrap.clientWidth - 8, wrap.clientHeight - 8);
     }
-    s = Math.max(220, Math.floor(s));
-    b.style.width = s + 'px';
-    b.style.height = s + 'px';
-    document.documentElement.style.setProperty('--bs', s + 'px');
+    w = Math.max(220, Math.floor(w));
+    h = Math.max(w, Math.floor(h));
+    b.style.width = w + 'px';
+    b.style.height = h + 'px';
+    b.dataset.rect = h > w ? '1' : '';
+    document.documentElement.style.setProperty('--bs', w + 'px');
   }
 
   const measure = fitBoard;
@@ -220,6 +227,8 @@
     ro.observe(document.documentElement);
     const wrap = document.querySelector('.board-wrap');
     if (wrap) ro.observe(wrap);
+    const dockEl = document.querySelector('.dock');   // 操作按钮出现/消失时也要重算棋盘
+    if (dockEl) ro.observe(dockEl);
   }
 
   /* ------------------------------------------------ 渲染 */

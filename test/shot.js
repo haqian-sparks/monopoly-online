@@ -11,6 +11,7 @@ const URL_ = process.argv[2] || 'http://localhost:3000/';
 const W = Number(process.argv[3] || 1440);
 const H = Number(process.argv[4] || 900);
 const OUT = process.argv[5] || 'shot.png';
+const SCALE = Number(process.argv[6] || 1);
 
 const CHROME = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const profile = path.join(os.tmpdir(), 'cdp-prof-' + Date.now());
@@ -58,7 +59,7 @@ async function getTarget() {
   await new Promise(r => ws.on('open', r));
 
   await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: SCALE, mobile: false });
   await send('Page.navigate', { url: URL_ });
   await sleep(2500);
 
