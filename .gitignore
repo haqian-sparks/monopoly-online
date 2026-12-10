@@ -6,4 +6,4 @@ cloudflared.exe
 *.out
 *.png
 .DS_Store
-.env
+.env*.err
